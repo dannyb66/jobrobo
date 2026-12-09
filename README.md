@@ -17,6 +17,7 @@ Click on above image to watch the demo or use this link https://youtu.be/gMbB1fW
 - [Repository map](#repository-map)
 - [Run commands](#run-commands)
 - [Job discovery pipeline](#job-discovery-pipeline)
+- [jobrobo-monitor alerts and tailored resumes](#jobrobo-monitor-alerts-and-tailored-resumes)
 - [Configure](#-how-to-configure)
 - [Resume ATS optimizer](#resume-ats-optimizer)
 - [Detailed documentation](docs/README.md)
@@ -81,13 +82,25 @@ The optimizer can also run separately from the LinkedIn bot. You can generate an
 | `modules/resume_all_bullets.py` | Parallel all-bullets generation, coverage, Skills/title assembly, review and binding checks. |
 | `modules/ai/resume_optimizer.py` | Keyword guidance, skills optimization, bullet rewriting, bank selection, PDF/DOCX handling, and format verification. |
 | `modules/resume_upload.py` | Optimized-PDF attachment and independently verified source-PDF fallback. |
+| `direct_apply.py` | Direct employer-URL CLI: `validate`, `prepare`, `submit`, `status`, `reconcile`, `copy-resume`, `plan`/`run`. |
+| `modules/generic_inputs.py` | Loads URL TXT, simple job JSON, verified/ranked role sets and retry files; `--company` filtering and posting de-duplication. |
+| `modules/job_url_validation.py` | Read-only URL/posting/application-input validation (`validate`). |
+| `modules/generic_prepare.py` | Shared preparation engine: form reading/filling, resume generation and caching, resume attachment, `row_resume_provider`. |
+| `modules/row_resume.py` | Row-supplied resumes (jobrobo-monitor `resume_pdf`): usability checks, bound copy, `--resume-source` / `--monitor-resume-look` fallback chains. |
+| `modules/submit_runner.py`, `modules/submit_state.py`, `modules/submit_history.py` | Durable submit runs, parallel workers, `--history-root` protection, resume/retry/reconcile. |
+| `modules/generic_submit.py`, `modules/manual_tabs.py` | Final Submit, confirmation evidence and manual-Submit tab monitoring. |
+| `modules/resume_provider.py` | Resume provider/model/reasoning selection, CLI overrides saved with runs, shared request slots. |
+| `modules/application_drafts.py` | Cover letters and descriptive answers grounded in the selected resume PDF. |
+| `modules/captcha_solver.py`, `modules/kernel_browser.py` | Optional access-challenge solving and Kernel cloud browsers. |
+| `modules/job_pipeline/`, `job_pipeline.py` | Staged discover → verify → rank → search → apply pipeline. |
+| `optimize_resume.py` | Standalone resume optimization from one resume and one JD. |
 | `config/skills/` | ATS vocabulary and role-profile guidance. |
 | `config/bullets/` | Fact-preserving bullet banks for specific companies and projects. |
 | `all resumes/default/` | Default DOCX/PDF resume uploaded by the bot. |
 | `all resumes/temp/` | Generated, job-specific resumes and match reports. |
 | `all excels/` | Applied and failed application history CSVs. |
 | `logs/` | Runtime logs and failure screenshots. |
-| `tests/` | Automated tests for the resume optimizer and format contract. |
+| `tests/` | Automated tests (unittest/pytest) for the optimizer, format contract, LinkedIn flows, direct preparation/submission and row resumes. |
 | `docs/` | In-depth architecture, optimizer reference, ATS guidance, role positioning, and developer runbook. |
 
 See the [documentation index](docs/README.md) for the tutorial, architecture explanation, configuration reference, ATS workflow, staff/principal positioning guide, current market notes, and maintenance runbook.
@@ -104,6 +117,7 @@ The command choices below use the current working-tree implementation. Configura
 | Test ten forms/uploads with Submit disabled | `python runAiBot.py --configured-search-and-apply --fresh --prepare-only --limit 10` |
 | Discover → verify → rank → search → apply | [Job discovery pipeline](#job-discovery-pipeline) |
 | Prepare or submit employer URLs | [Direct job URL applications](#direct-job-url-applications) |
+| Apply to jobrobo-monitor alerts with their tailored resumes | [jobrobo-monitor alerts and tailored resumes](#jobrobo-monitor-alerts-and-tailored-resumes) |
 | Optimize a resume independently | [Task 11 commands and options](docs/TASK11-README.md#current-standalone-commands) |
 
 From the repository root, create an isolated environment and install the dependencies:
@@ -175,6 +189,10 @@ python runAiBot.py --configured-search-and-apply --fresh --single-search 5 \
 python3 direct_apply.py submit --urls-file jobs.txt --workers 4 \
   --resume-provider openai --resume-model gpt-6-luna --resume-reasoning none
 ```
+
+`prepare` and `submit` also accept `--resume-source auto|monitor|generate` and
+`--monitor-resume-look jobrobo|monitor` for rows that carry their own tailored
+resume; see [jobrobo-monitor alerts and tailored resumes](#jobrobo-monitor-alerts-and-tailored-resumes).
 
 CLI overrides take precedence over saved JSON for that invocation. Direct-submit
 workers capture the same resolved settings, and resumed direct runs retain their
@@ -460,6 +478,10 @@ Each output directory saves:
   and input counts, including invalid and review outcomes.
 - `progress.json` and `validation.sqlite3`: durable scan progress/checkpoints.
 
+With `--check-inputs`, rows that carry a jobrobo-monitor resume (`resume_pdf`) are
+also reported under `row_resumes` in the printed report: usable or not, with the
+reason. The candidate name/email check runs later, at `prepare`/`submit`.
+
 Unique postings preserve job IDs, metadata and source ordering; duplicate URLs
 are checked once. Existing retry/verification
 admission restrictions are carried through validation and cannot be cleared by
@@ -471,6 +493,64 @@ Repeat the same command with `--resume` after interruption. Verified results are
 reused for up to six hours; review cases and unfinished browser checks are retried.
 Add `--resume --refresh` to recheck everything. Selection and `--check-inputs`
 must match the checkpoint. `--screenshots` saves browser-check screenshots.
+
+### jobrobo-monitor alerts and tailored resumes
+
+[jobrobo-monitor](https://github.com/dannyb66/jobrobo-monitor) scans ~4,900 ATS
+boards daily, sends the best US Senior/Staff/Principal AI roles to Telegram with a
+two-page tailored resume, and publishes each run as a simple job JSON apply file.
+Its `alerts_sync.py` syncs them to `~/JobRoboData/alerts` and adds the local
+tailored resume to each row:
+
+| Row field | Meaning |
+| --- | --- |
+| `resume_pdf`, `resume_pdf_sha256` | Local tailored PDF and its checksum at sync time |
+| `resume_md` | Tailored Markdown, used as the reference for guided generation |
+| `resume_quality` | Monitor checks: `status` (`ok`, `short`, `warn`, `master-fallback`), `pages`, `words` |
+| `discovery_source`, `monitor` | Referral source (`Company website` for ATS boards) and alert metadata |
+
+```bash
+cd ~/Documents/GitHub/jobrobo-monitor && python3 scripts/alerts_sync.py      # or --latest / --run STAMP
+cd ~/Documents/GitHub/jobrobo
+python3 direct_apply.py validate --urls-file ~/JobRoboData/alerts/direct-apply-pending.json --check-inputs
+python3 direct_apply.py prepare --urls-file ~/JobRoboData/alerts/direct-apply-latest.json --limit 1
+python3 direct_apply.py submit --urls-file ~/JobRoboData/alerts/direct-apply-pending.json \
+  --history-root logs/direct_submit --workers 4 --captcha-max-requests 36 --captcha-solver --pause-before-submit never
+```
+
+Resume selection for each row (`prepare` and `submit`; saved with a submit run and
+kept on `--resume`):
+
+| Option | Values (default first) | Behaviour |
+| --- | --- | --- |
+| `--resume-source` | `auto` | Use the row's resume when usable, otherwise generate as before |
+| | `monitor` | Require it; an unusable row resume blocks that job with the reason |
+| | `generate` | Ignore row resumes (previous behaviour) |
+| `--monitor-resume-look` | `jobrobo` | Your source DOCX layout: the shared optimizer generates the resume with the row's tailoring as a reference |
+| | `monitor` | Upload the row's PDF as-is |
+
+A row resume is usable only when its monitor status is `ok`, the PDF exists and
+matches `resume_pdf_sha256`, it has exactly `expected_page_count` (2) pages, and its
+text contains the candidate's name and email. Otherwise `auto` generates normally.
+
+Fallback chains for a usable row resume:
+
+```text
+jobrobo look: guided generation → plain generation → row PDF as-is
+monitor look: row PDF as-is → guided generation → plain generation
+```
+
+`--resume-source monitor` removes plain generation from both chains. Guided
+generation is the normal optimizer on the source DOCX with all its verification;
+the reference text is added only to the bullet-rewrite prompt for emphasis and
+ordering (facts still come from the DOCX), never to keyword extraction. It has its
+own cache key and `resume/guided/` directory, and is ignored, with a log line, when
+`rewrite_all_bullets=true`. A row PDF used as-is is copied into the job's
+`resume/monitor/` directory and bound by checksum like a generated resume.
+
+Each preparation report's `resume` records `resume_source` (`guided`, `generated`,
+`monitor`, `monitor-fallback`), `resume_look` and any `resume_fallbacks`; submit runs
+also store `resume_source` per job. Tests: `tests/test_row_resume.py`.
 
 ### Manual review or automatic Submit
 
@@ -1295,6 +1375,11 @@ With heartfelt appreciation, <br>
 <br>
 
 ## Major Updates History
+
+### December 8, 2026
+- `direct_apply.py prepare/submit` use a row-supplied tailored resume from jobrobo-monitor (`resume_pdf`) with `--resume-source auto|monitor|generate` and `--monitor-resume-look jobrobo|monitor` (defaults `auto`, `jobrobo`), checksum/page/identity checks and fallback chains to the existing optimizer.
+- Guided generation: the optimizer can take a reference tailoring for the bullet-rewrite prompt (emphasis only; separate cache key).
+- `validate --check-inputs` reports row resume usability; submit runs record each job's resume source.
 
 ### October 21, 2026
 - Added a command chooser for configured LinkedIn, preparation-only tests, staged discovery/verification/ranking, and direct employer applications.
