@@ -1521,6 +1521,29 @@ def resume_profile(candidate, source_docx):
     return result
 
 
+def row_resume_provider(source_docx, source_pdf, config, candidate, options=None):
+    """Resume provider for one run: a usable row resume (jobrobo-monitor) per --resume-source /
+    --monitor-resume-look, else the shared optimizer. Options are resolved now, in the parent,
+    under the CLI/run overrides, so worker threads use the same snapshot."""
+    from .row_resume import row_resume_options, select_resume
+    row_options = row_resume_options(options)
+
+    def generate(job, root, reference=None):
+        selected = config
+        if reference:
+            # Separate optimizer input (and cache key): the monitor's tailoring guides emphasis only.
+            selected = deepcopy(config)
+            selected['reference_tailoring'] = reference
+        return generated_resume(job, root, source_docx, source_pdf, selected, candidate)
+
+    def resume(job, root, *, row=None):
+        return select_resume(row, job, root, generate=generate, candidate=candidate, options=row_options,
+                             expected_pages=int(config.get('expected_page_count', 2) or 2))
+    resume.accepts_row = True
+    resume.row_options = row_options
+    return resume
+
+
 def preparation_services(*, config_dir='config', questions_path=None, grounded_resume=False, discovery_source=None):
     """Shared profile, optimizer and drafting services; no browser or submission."""
     config_dir = Path(config_dir)
@@ -1567,8 +1590,7 @@ def preparation_services(*, config_dir='config', questions_path=None, grounded_r
     def drafts(binding, job, root):
         return ApplicationDrafts(binding['pdf'], binding['docx'], binding['job_id'], job['title'], job['company'], job['description'],
             candidate, output_dir=root / 'drafts', provider=provider)
-    def resume(job, root):
-        return generated_resume(job, root, source_docx, source_pdf, config, candidate)
+    resume = row_resume_provider(source_docx, source_pdf, config, candidate)
     search = literal_config(config_dir / 'search_profile.py')
     ledger_path = Path(search.get('search_state_dir', 'logs/search_runs')) / 'external/applications.json'
     return dict(candidate=candidate, question_config=external, resume_provider=resume, drafting_factory=drafts,
@@ -1638,7 +1660,9 @@ def run_preparations(urls, *, config_dir='config', output_dir='logs/url_preparat
                     job_config.setdefault('candidate',{})['application_source']=item['discovery_source']
                 report = prepare_url(url, driver=driver, output_dir=output_dir, candidate=job_candidate, question_config=job_config,
                     **({'url_guard':url_guard} if url_guard else {}),
-                    resume_provider=resume, drafting_factory=drafts, ledger=ledger, job_hint=(saved_job_hint(item) if isinstance(entry, dict) else job_hint), question_mapper=mapper,
+                    resume_provider=((lambda job, root, _row=item: resume(job, root, row=_row))
+                                     if getattr(resume, 'accepts_row', False) else resume),
+                    drafting_factory=drafts, ledger=ledger, job_hint=(saved_job_hint(item) if isinstance(entry, dict) else job_hint), question_mapper=mapper,
                     input_metadata={'role_id':item.get('id'),'company_id':item.get('company_id'),
                                     'verification_run_id':item.get('verification_run_id'),'source':item.get('provenance',{})})
                 results.append(report)

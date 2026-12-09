@@ -220,6 +220,11 @@ def _main(args):
             report=validate_jobs(jobs,output_dir=args.output_dir,check_inputs=args.check_inputs,
                                  workers=args.workers,browser_workers=args.browser_workers,timeout=args.timeout,
                                  resume=args.resume,refresh=args.refresh,screenshots=args.screenshots)
+            if args.check_inputs:
+                from modules.row_resume import validation_report
+                row_resumes=validation_report(jobs)
+                if row_resumes['with_row_resume']:
+                    report['row_resumes']=row_resumes
             print(json.dumps(report,indent=2))
             print('Open jobs: '+str(Path(args.output_dir).resolve()/'jobs-open.json'))
             print('Application inputs verified: '+str(Path(args.output_dir).resolve()/'jobs-apply-ready.json'))

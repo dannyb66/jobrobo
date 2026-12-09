@@ -312,7 +312,8 @@ def _parallel_submit_job(job, saved, *, attempt, index, total, run, options, ser
         def ready(browser, report, root):
             nonlocal monitor
             run.update(job, preparation_report=str(Path(root)/'report.json'),
-                jd_sha256=report.get('jd_sha256'), resume_sha256=(report.get('resume') or {}).get('pdf_sha256'))
+                jd_sha256=report.get('jd_sha256'), resume_sha256=(report.get('resume') or {}).get('pdf_sha256'),
+                resume_source=(report.get('resume') or {}).get('resume_source'))
             needs_review=options['pause']=='always' or options['pause']=='unknown' and (unknown_answers(report) or report.get('blockers'))
             if review_factory is None and needs_review:
                 if monitor is None:
@@ -324,8 +325,9 @@ def _parallel_submit_job(job, saved, *, attempt, index, total, run, options, ser
                 attempt_id=attempt,pause=options['pause'],review_factory=review_factory,
                 confirmation_timeout=confirmation_timeout)
         def cached_resume(job_context, _report_resume_dir):
-            return services['resume_provider'](job_context,
-                Path(options['output_dir'])/fingerprint(job['url'])[:20]/'resume')
+            provider=services['resume_provider']
+            path=Path(options['output_dir'])/fingerprint(job['url'])[:20]/'resume'
+            return provider(job_context,path,row=job) if getattr(provider,'accepts_row',False) else provider(job_context,path)
         print(f"[{index}/{total}] {job.get('company','')} {job.get('title') or job['url']}",flush=True)
         report=prepare_with_budget(preparer,job['url'],run=run,job=job,options=options,saved=saved,
             driver=driver,output_dir=options['preparation_dir'],
@@ -952,7 +954,8 @@ def run_submissions(jobs=None, *, run_dir=None, resume_dir=None, config_dir=None
                     def ready(browser, report, root):
                         nonlocal manual_tabs
                         run.update(job, preparation_report=str(Path(root)/'report.json'),
-                            jd_sha256=report.get('jd_sha256'), resume_sha256=(report.get('resume') or {}).get('pdf_sha256'))
+                            jd_sha256=report.get('jd_sha256'), resume_sha256=(report.get('resume') or {}).get('pdf_sha256'),
+                            resume_source=(report.get('resume') or {}).get('resume_source'))
                         needs_review=options['pause']=='always' or options['pause']=='unknown' and (unknown_answers(report) or report.get('blockers'))
                         if review_factory is None and needs_review:
                             if manual_tabs is None:
@@ -962,7 +965,9 @@ def run_submissions(jobs=None, *, run_dir=None, resume_dir=None, config_dir=None
                             attempt_id=attempt, pause=options['pause'], review_factory=review_factory,
                             confirmation_timeout=confirmation_timeout)
                     def cached_resume(job_context, _report_resume_dir):
-                        return svc['resume_provider'](job_context,Path(options['output_dir'])/fingerprint(job['url'])[:20]/'resume')
+                        provider=svc['resume_provider']
+                        path=Path(options['output_dir'])/fingerprint(job['url'])[:20]/'resume'
+                        return provider(job_context,path,row=job) if getattr(provider,'accepts_row',False) else provider(job_context,path)
                     report = prepare_with_budget(preparer,job['url'],run=run,job=job,options=options,saved=saved,
                         driver=driver, output_dir=options['preparation_dir'],
                         **({'url_guard':application_tab.url_guard} if application_tab is not None and application_tab.url_guard else {}),

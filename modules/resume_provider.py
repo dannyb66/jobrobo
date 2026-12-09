@@ -37,6 +37,12 @@ def add_cli_arguments(parser):
     parser.add_argument('--resume-model', default=None, help='Resume model ID for the selected provider')
     parser.add_argument('--resume-reasoning', choices=('none', 'low', 'medium', 'high', 'max', 'xhigh'),
                         default=None, help='Resume reasoning effort (must be supported by the selected model)')
+    parser.add_argument('--resume-source', choices=('auto', 'monitor', 'generate'), default=None,
+                        help='Row resume (resume_pdf from jobrobo-monitor): auto uses it when usable else generates '
+                             '(default); monitor requires it; generate ignores it')
+    parser.add_argument('--monitor-resume-look', choices=('jobrobo', 'monitor'), default=None,
+                        help='jobrobo: your DOCX layout, generated with the row tailoring as reference (default); '
+                             'monitor: upload the row PDF as-is')
 
 
 def cli_overrides(args):
@@ -44,6 +50,8 @@ def cli_overrides(args):
         'provider': getattr(args, 'resume_provider', None),
         'model': getattr(args, 'resume_model', None),
         'reasoning': getattr(args, 'resume_reasoning', None),
+        'resume_source': getattr(args, 'resume_source', None),
+        'monitor_resume_look': getattr(args, 'monitor_resume_look', None),
     }.items() if value is not None}
 
 

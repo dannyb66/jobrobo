@@ -1231,7 +1231,8 @@ class ResumeOptimizer:
         self.last_bullet_provider_failure = False
         try:
             cache_key = json.dumps([experience_bullets, job_title, job_description, optimized_skills, guided_keywords,
-                                    getattr(self, "content_policy", "grounded"), self._rewrite_density_context(experience_bullets)], sort_keys=True)
+                                    getattr(self, "content_policy", "grounded"), self._rewrite_density_context(experience_bullets),
+                                    getattr(self, "reference_tailoring", "")], sort_keys=True)
             cache = getattr(self, "_rewrite_cache", {})
             if cache_key in cache:
                 self.last_bullet_rewrite_error = cache[cache_key]["error"]
@@ -1329,6 +1330,10 @@ class ResumeOptimizer:
             f"Character bounds by entry and bullet (inclusive minimum/maximum):\n{json.dumps([[{'minimum': self._bullet_character_minimum(b), 'maximum': self._bullet_character_budget(b)} for b in e['bullets']] for e in experience_bullets])}\n\n"
             f"Source rendered targets by entry and bullet:\n{json.dumps(self._rewrite_density_context(experience_bullets))}\n\n"
             f"JD requirement diagnostics (heuristic context, not candidate facts):\n{json.dumps(getattr(self, 'jd_requirement_context', []))}"
+            + (f"\n\nReference tailoring for emphasis (a separate grounded rewrite of this candidate's resume for this job). "
+               f"Use it only to choose which source facts to emphasise, their order and the job's wording; every fact must "
+               f"still come from the experience entries above, and all bounds still apply:\n{self.reference_tailoring}"
+               if getattr(self, "reference_tailoring", "") else "")
         )
 
     def _rewrite_density_context(self, entries):
@@ -1936,6 +1941,8 @@ def run_resume_optimization(job_description: str, resume_path: str, job_id: str,
     if not strict_options['source_checks_enabled'] and not strict_options['rewrite_all_bullets']:
         raise ValueError('source_checks_enabled=False requires rewrite_all_bullets=True')
     if strict_options["rewrite_all_bullets"]:
+        if runtime_config.pop("reference_tailoring", None):
+            print("[Resume] Reference tailoring is not used with rewrite_all_bullets; generating without it.", flush=True)
         runtime_config["optimization_mode"] = strict_mode
         strict_provider = None
         if optimizer_instance is not None:
@@ -2149,6 +2156,9 @@ def run_resume_optimization(job_description: str, resume_path: str, job_id: str,
         optimizer.ai_call_events = []
         optimizer.ai_rewrite_pairs = []
         optimizer.content_policy = policy
+        # Optional tailoring of the same candidate's resume for this job (jobrobo-monitor), used
+        # only as emphasis guidance in the bullet rewrite; the source DOCX remains the fact source.
+        optimizer.reference_tailoring = str(runtime_config.get("reference_tailoring") or "")[:12000]
         optimizer.rewrite_length_multiplier = float(runtime_config.get("rewrite_length_multiplier", 1.15))
         if not 1 <= optimizer.rewrite_length_multiplier <= 1.5:
             raise ValueError("rewrite_length_multiplier must be between 1 and 1.5")
