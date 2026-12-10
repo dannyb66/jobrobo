@@ -54,3 +54,32 @@ class DirectApplyExclusionTests(TestCase):
                                      services=services, driver_factory=Mock(return_value=Mock()), preparer=prepared)
             self.assertEqual(visited, ['https://jobs.ashbyhq.com/monaco/1'])
             self.assertEqual(result['counts'], {'applied': 1, 'blocked': 2})
+
+    def test_resumed_run_saved_before_the_exclusion_blocks_excluded_jobs(self):
+        from modules.submit_state import SubmitRun
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            config = root / 'config'
+            config.mkdir()
+            (config / 'search.py').write_text('max_applications_per_run = 5\n')
+            jobs = load_jobs(url='https://jobs.ashbyhq.com/Clera/d46e07e2') + load_jobs(url='https://jobs.ashbyhq.com/monaco/1')
+            for job in jobs:
+                job['admission_blockers'] = []  # as saved by a run created before the exclusion
+            directory = root / 'run'
+            saved = SubmitRun(directory, jobs=jobs, options={'config_dir': str(config), 'output_dir': str(root / 'cache'),
+                              'pause': 'never', 'max_applications': 5, 'workers': 1, 'browser_backend': 'local',
+                              'set_name': 'resume-exclusion'})
+            saved.close()
+            visited = []
+            def prepared(url, **kwargs):
+                visited.append(url)
+                metadata = kwargs['input_metadata']
+                kwargs['ledger'].record_aliases(ExternalApplicationResult('applied', url, attempt_id=metadata['attempt_id']),
+                                                [url], metadata['role_id'])
+                return {'status': 'applied', 'output_dir': str(root / 'p'), 'resume': {'pdf_sha256': 's'}, 'jd_sha256': 'j'}
+            services = {'candidate': {}, 'question_config': {}, 'ledger_path': root / 'ledger.json',
+                        'resume_provider': Mock(return_value={})}
+            result = run_submissions(resume_dir=directory, config_dir=config, services=services,
+                                     driver_factory=Mock(return_value=Mock()), preparer=prepared)
+            self.assertEqual(visited, ['https://jobs.ashbyhq.com/monaco/1'])
+            self.assertEqual(result['counts'], {'applied': 1, 'blocked': 1})

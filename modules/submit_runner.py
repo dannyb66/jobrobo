@@ -850,10 +850,17 @@ def run_submissions(jobs=None, *, run_dir=None, resume_dir=None, config_dir=None
                     print(f'[Resume] Recovered {recovered} abandoned pre-submit preparations.', flush=True)
             if retry_failed:
                 print('[Resume] Requeued '+str(requeue_failed(run,ledger))+' eligible failures; confirmed jobs remain skipped.',flush=True)
+            from .agency_filter import direct_apply_exclusion
             for job,state in run.rows():
-                if state['status']=='pending' and job.get('admission_blockers'):
+                if state['status']!='pending':continue
+                blockers=list(job.get('admission_blockers') or [])
+                # Re-check the exclusion list for saved runs created before an exclusion was added.
+                excluded=direct_apply_exclusion(job.get('company'),job.get('url'))
+                if excluded and not any(b.startswith('excluded_company: ') for b in blockers):
+                    blockers.append('excluded_company: '+excluded)
+                if blockers:
                     run.update(job,status='blocked',stage='input_admission',retryable=False,
-                               reason='; '.join(job['admission_blockers']))
+                               reason='; '.join(blockers))
             if options.get('history_root'):
                 history = SubmissionHistory(options['history_root'])
                 history.reserve(run)
