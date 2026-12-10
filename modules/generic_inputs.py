@@ -187,6 +187,13 @@ def load_jobs(inputs=(), *, url=None, db_path=None, selected_roles=(), limit=Non
     if selected - ids:
         raise ValueError('Selected role IDs are absent from the input')
     jobs = [j for j in merged.values() if not selected or selected.intersection([j['id'], *j.get('aliases', [])])]
+    from .agency_filter import direct_apply_exclusion
+    for job in jobs:
+        reason = direct_apply_exclusion(job.get('company'), job.get('url'))
+        if reason:
+            blockers = job.setdefault('admission_blockers', [])
+            if 'excluded_company: ' + reason not in blockers:
+                blockers.append('excluded_company: ' + reason)
     if company is not None:
         available = {name.casefold() for name in selected_company_names(jobs)}
         missing = [name for name in company if name not in available]

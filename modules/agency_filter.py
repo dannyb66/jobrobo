@@ -12,7 +12,7 @@ import unicodedata
 # Observed in this repo's LinkedIn results and application history (Oct-Nov 2026),
 # plus large national staffing brands. Matched on the normalized full company name.
 DEFAULT_AGENCY_NAMES = frozenset({
-    "adecco", "aimhire", "apex systems", "aventis solutions", "blue signal search",
+    "adecco", "aimhire", "apex systems", "aventis solutions", "blue signal search", "clera",
     "brooksource", "colossus search group", "colossus technologies group", "crossing hurdles",
     "cubiq recruitment", "cybercoders", "dewinter group", "dice", "digital waffle",
     "eliassen group", "established search", "goliath partners", "harnham", "harrison clarke",
@@ -96,6 +96,48 @@ def classify(company=None, about_company=None, description=None, *, extra_names=
     return (agency_by_name(company, extra_names=extra_names, allow_names=allow_names)
             or agency_by_about_company(about_company, company=company, allow_names=allow_names)
             or agency_by_description(description, company=company, allow_names=allow_names))
+
+
+# Aggregators whose own job pages front other employers' roles
+# (e.g. https://www.getclera.com/jobs/<employer>/...): never the employer's application.
+AGGREGATOR_HOSTS = frozenset({"getclera.com"})
+# Companies never applied to through direct_apply.py; matched on the row's company and on
+# the board slug of ATS-hosted URLs (jobs.ashbyhq.com/Clera/...).
+DIRECT_APPLY_EXCLUDED_NAMES = frozenset({"clera"})
+_ATS_SLUG_HOSTS = frozenset({"jobs.ashbyhq.com", "jobs.lever.co", "boards.greenhouse.io", "job-boards.greenhouse.io",
+                             "apply.workable.com", "jobs.smartrecruiters.com"})
+
+
+def aggregator_by_url(url) -> str | None:
+    """Posting hosted on an excluded aggregator domain (or a subdomain of one)."""
+    from urllib.parse import urlsplit
+    try:
+        host = (urlsplit(url).hostname or "").casefold() if isinstance(url, str) else ""
+    except ValueError:
+        return None
+    for excluded in AGGREGATOR_HOSTS:
+        if host == excluded or host.endswith("." + excluded):
+            return f"posting is hosted by the job aggregator {excluded}"
+    return None
+
+
+def direct_apply_exclusion(company=None, url=None) -> str | None:
+    """Reason a direct-apply row must not be prepared or submitted, or None."""
+    from urllib.parse import urlsplit
+    if normalize_company(company) in DIRECT_APPLY_EXCLUDED_NAMES:
+        return f"company {company!r} is on the direct-apply exclusion list"
+    reason = aggregator_by_url(url)
+    if reason:
+        return reason
+    try:
+        parts = urlsplit(url) if isinstance(url, str) else None
+    except ValueError:
+        parts = None
+    if parts and (parts.hostname or "").casefold() in _ATS_SLUG_HOSTS:
+        slug = parts.path.strip("/").split("/", 1)[0]
+        if normalize_company(slug.replace("-", " ")) in DIRECT_APPLY_EXCLUDED_NAMES:
+            return f"board {slug!r} is on the direct-apply exclusion list"
+    return None
 
 
 class AgencyExcluded(ValueError):
