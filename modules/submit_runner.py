@@ -486,6 +486,7 @@ def _run_parallel_submissions(run, *, options, services, ledger, driver_factory,
     # one session per job; both layouts resume without refilling those forms.
     unresolved_statuses={'awaiting_manual_submit','awaiting_correction','submitting','awaiting_email_verification','submission_uncertain'}
     saved_groups=defaultdict(list)
+    fresh_profile_base=[None]  # set when retained pending-only sessions are released
     for job,state in run.rows():
         if backend=='kernel' and state['status'] not in unresolved_statuses:continue
         if backend!='kernel' and (state['status'] in {'applied','duplicate','discarded'} or state.get('stage')=='manual_browser_unavailable'):continue
@@ -609,7 +610,7 @@ def _run_parallel_submissions(run, *, options, services, ledger, driver_factory,
                         run.update(job,status='pending',stage='pending',attempt_id=None,
                             attempts=saved.get('attempts',0),reason='')
                         break
-                    try:context=create_context(worker_id,profile_base=recovery_profile)
+                    try:context=create_context(worker_id,profile_base=recovery_profile or fresh_profile_base[0])
                     except Exception as error:
                         if backend=='kernel':
                             safe_reason=(str(error).strip().replace('\n',' ')[:350]
@@ -660,6 +661,22 @@ def _run_parallel_submissions(run, *, options, services, ledger, driver_factory,
                     elif not retain:context['driver'].quit()
                 except Exception:pass
 
+    if backend!='kernel' and len(saved_groups)>workers:
+        # Retained browsers that hold only pending (pre-submit) work need no dedicated thread:
+        # release them to the shared queue so a smaller --workers can resume, e.g. after an
+        # interrupted run. Their old profiles are never reused (Chrome may still be running).
+        for session in list(saved_groups):
+            if len(saved_groups)<=workers:break
+            items=saved_groups[session]
+            if any(state['status'] in unresolved_statuses for _,state in items):continue
+            for job,_state in items:
+                updated=run.update(job,worker_session=None,debugger_address=None,tab_handle=None,manual_tab=None)
+                for queued_job,queued_state in queue:
+                    if queued_job['key']==job['key']:queued_state.update(updated)
+            del saved_groups[session]
+            fresh_profile_base[0]=fresh_profile_base[0] or run.directory/('chrome-recovery-'+uuid.uuid4().hex)
+            print('[Resume] Released a retained browser session holding only pending work; '
+                  'it continues on a fresh profile.',flush=True)
     from concurrent.futures import ThreadPoolExecutor, as_completed
     parallel_workers=min(workers,max(1,len(queue)))
     with ThreadPoolExecutor(max_workers=max(1,parallel_workers+len(saved_groups)),thread_name_prefix='jobrobo-apply') as pool:
@@ -672,7 +689,8 @@ def _run_parallel_submissions(run, *, options, services, ledger, driver_factory,
         else:
             # A restored browser and its pending work have one owning thread.
             if len(saved_groups)>workers:
-                raise ValueError('Worker count cannot be lower than the retained local session count')
+                raise ValueError(f'{len(saved_groups)} retained browser sessions hold unresolved submissions; '
+                                 f'resume with --workers {len(saved_groups)} or more')
             occupied=set()
             restored_slots=[]
             for session,items in saved_groups.items():
